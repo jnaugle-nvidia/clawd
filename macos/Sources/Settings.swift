@@ -14,6 +14,9 @@ public final class Settings
     public var ClaudeAlert = true
     public var ClaudeActivity = true
     public var Scale = 1.0
+    public var TimerEnd = 0.0        // when the running timer rings, Unix seconds; 0 = none
+    public var TimerLabel = ""
+    public var TimerSilent = false   // a timer going off throbs and shouts, but doesn't chime
 
     public init() { }
 
@@ -50,6 +53,9 @@ public final class Settings
             case "glitch":       s.Glitch = (v == "1")
             case "claudealert":  s.ClaudeAlert = (v == "1")
             case "claudeactivity": s.ClaudeActivity = (v == "1")
+            case "timerend":     s.TimerEnd = Double(v) ?? 0
+            case "timerlabel":   s.TimerLabel = v
+            case "timersilent":  s.TimerSilent = (v == "1")
             case "scale":
                 if let d = Double(v), d > 0.3 && d < 4.0 { s.Scale = d }
             default: break
@@ -71,7 +77,10 @@ public final class Settings
             "glitch=" + (Glitch ? "1" : "0"),
             "claudealert=" + (ClaudeAlert ? "1" : "0"),
             "claudeactivity=" + (ClaudeActivity ? "1" : "0"),
-            "scale=" + String(format: "%g", Scale)
+            "scale=" + String(format: "%g", Scale),
+            "timerend=" + String(format: "%.0f", TimerEnd),
+            "timerlabel=" + TimerLabel,
+            "timersilent=" + (TimerSilent ? "1" : "0")
         ]
         try? FileManager.default.createDirectory(at: Settings.Dir, withIntermediateDirectories: true)
         try? lines.joined(separator: "\n").write(to: Settings.FilePath, atomically: true, encoding: .utf8)

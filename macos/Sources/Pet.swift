@@ -47,6 +47,10 @@ public final class Pet
     // "Claude needs you", read by the renderer
     public var NeedsYouScale = 1.0       // 1 normally; throbs bigger and smaller while alerting
 
+    // The countdown he keeps in his speech bubble while a timer runs; "" when none is.
+    // Set by AlarmClock.
+    public var TimerText = ""
+
     public let Watcher: WindowWatcher
     public let Music = MusicMeter()
     public let Claude = ClaudeWatch()
@@ -81,9 +85,11 @@ public final class Pet
     private var glitchNextT = 2.5, glitchBurstT = 0.0, glitchSeedT = 0.0
 
     private var needsYouT = 0.0, needsYouSayT = 0.0
-    private var needsYouWord = ""
+    private var needsYouLine = ""
+    private var alarmRinging = false            // the alert is a timer going off, not Claude
     private var busyT = 0.0, workSparkT = 0.0   // Claude Code is working; how long that lasts
     private var activityText = ""
+    private var timerShown = ""                 // the countdown line currently in the bubble
 
     private let SleepAfter = 180.0   // seconds idle before a nap
     private let Gravity = 1600.0
@@ -234,22 +240,47 @@ public final class Pet
     // until you click him, switch to Ghostty, or NeedsYouFor runs out.
     public func ClaudeNeedsYou(_ word: String)
     {
+        if alarmRinging { return }          // a timer going off outranks Claude
         WakeUp()
         needsYouT = NeedsYouFor
         needsYouSayT = 0
-        needsYouWord = word
+        needsYouLine = word == "done" ? "claude's done!" : "claude needs you!"
         Emit(3, 1)
     }
 
+    // A timer or alarm went off. Same throb and shouting as Claude needing you, but only
+    // clicking him (or Stop alarm in the menu) quiets it: Claude moving on or a switch to
+    // Ghostty has nothing to do with your tea.
+    public func RingAlarm(_ line: String)
+    {
+        WakeUp()
+        needsYouT = NeedsYouFor
+        needsYouSayT = 0
+        needsYouLine = line
+        alarmRinging = true
+        SetMood(.surprised, 1)
+        Emit(3, 2)
+    }
+
+    // Quiets any alert: clicking him, dragging him, Stop alarm.
     public func Acknowledge()
     {
+        alarmRinging = false
         if needsYouT <= 0 { return }
         needsYouT = 0
         Say = ""; SayT = 0
         SetMood(.happy, 1.2)
     }
 
+    // Quiets a Claude alert only; a ringing alarm keeps going.
+    public func AcknowledgeClaude()
+    {
+        if alarmRinging { return }
+        Acknowledge()
+    }
+
     public var NeedsYou: Bool { return needsYouT > 0 }
+    public var AlarmRinging: Bool { return alarmRinging && needsYouT > 0 }
     public var ClaudeBusy: Bool { return busyT > 0 }
 
     // ---- what Claude is doing ----
@@ -279,7 +310,7 @@ public final class Pet
             return
         }
 
-        Acknowledge()          // Claude is moving again, so you must have answered
+        AcknowledgeClaude()    // Claude is moving again, so you must have answered
         busyT = 45
         guard cfg.ClaudeActivity, let (text, mood) = Pet.Describe(e) else { return }
         WakeUp()
@@ -373,7 +404,7 @@ public final class Pet
             if needsYouSayT <= 0
             {
                 needsYouSayT = 6
-                SayText(needsYouWord == "done" ? "claude's done!" : "claude needs you!", 4)
+                SayText(needsYouLine, 4)
                 Emit(3, 1)
             }
             if needsYouT <= 0 { Acknowledge() }
@@ -382,6 +413,25 @@ public final class Pet
         {
             NeedsYouScale += (1 - NeedsYouScale) * min(1, dt * 12)
             if abs(NeedsYouScale - 1) < 0.005 { NeedsYouScale = 1 }
+        }
+    }
+
+    // While a timer runs the countdown is his resting bubble: anything else he says
+    // (Claude activity, a quip, an alert) takes the bubble for a moment, then it comes back.
+    private func UpdateTimerBubble()
+    {
+        if TimerText.isEmpty
+        {
+            if !timerShown.isEmpty && Say == timerShown { Say = ""; SayT = 0 }
+            timerShown = ""
+            return
+        }
+        if NeedsYou { return }
+        if SayT <= 0 || Say == timerShown
+        {
+            Say = TimerText
+            SayT = 1.0               // held, never fading, for as long as the timer runs
+            timerShown = TimerText
         }
     }
 
@@ -410,6 +460,7 @@ public final class Pet
         let wantDance = (cfg.Dance && Music.MusicActive) || forcedDanceT > 0
 
         UpdateClaude(dt)
+        UpdateTimerBubble()
 
         let idle = Native.IdleSeconds()
         if State != .drag && State != .toss
@@ -799,7 +850,7 @@ public final class Pet
 
     private func OnForegroundChanged(_ w: DeskWindow)
     {
-        if NeedsYou && w.AppName.lowercased().contains("ghostty") { Acknowledge() }   // you went to answer
+        if NeedsYou && w.AppName.lowercased().contains("ghostty") { AcknowledgeClaude() }   // you went to answer
         if !cfg.Perch { return }
         if PinnedWindow != 0 { return }      // the user picked his window: alt-tab doesn't move him
         if perchWindow != 0 { return }       // already perched: he stays until released

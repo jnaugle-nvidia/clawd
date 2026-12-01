@@ -76,6 +76,8 @@ The menu (right-click him, or the tray / menu-bar icon):
 
 - **Come here** / **Say something** / **Dance!** — Dance! forces a 12-second dance,
   synced to real music if any is playing, otherwise to his internal 128 bpm
+- **Timer ▸** — a countdown or an alarm; he throbs, chimes and shouts when it's up
+  (see [Timers and alarms](#timers-and-alarms))
 - **Follow my cursor** — he orbits your pointer instead of wandering
 - **Perch on windows** — on by default; turn it off and he ignores your windows
 - **Perch on ▸** — the windows open right now. Pick one and he flies over and *stays*
@@ -95,6 +97,43 @@ The menu (right-click him, or the tray / menu-bar icon):
 Settings persist in `%APPDATA%\Clawd\settings.ini` on Windows and
 `~/Library/Application Support/Clawd/settings.ini` on macOS. Same file format. The
 **Perch on** choice is deliberately not saved — window handles don't survive a restart.
+A running timer *is* saved, so quitting Clawd doesn't lose it.
+
+## Timers and alarms
+
+**Timer ▸** sets one timer at a time:
+
+- **Presets** — 1, 5, 10, 15, 25 and 30 minutes, and 1 hour.
+- **Custom timer or alarm…** — type a length or a time of day, plus an optional label:
+
+  | You type | It rings |
+  | --- | --- |
+  | `25`, `25m`, `25 min` | in 25 minutes (a bare number is minutes) |
+  | `1h30m`, `1 hr 15 min`, `1.5h` | in that long (up to 24 hours) |
+  | `90s` | in 90 seconds |
+  | `3:45pm`, `7am`, `3:45 p.m.` | at that time, today or tomorrow |
+  | `15:45` | at that time (24-hour) |
+  | `9:30` | at whichever of 9:30 or 21:30 comes first |
+
+  Anything with a colon or am/pm is a time of day; anything else is a length.
+
+While it runs, he holds the countdown up in his speech bubble — `4:32 left`, or
+`tea 4:32` with a label. Anything else he says (Claude activity, a remark, an alert)
+borrows the bubble for a few seconds, then the countdown comes back. The time left also
+shows next to the crab in the menu bar *(macOS)* or in the tray icon's tooltip
+*(Windows)*, and at the top of the **Timer** submenu along with the time it rings.
+Timers of 5 minutes or longer get a **1 minute left!** heads-up.
+
+When it's up he does what he does when Claude needs you — grows and shrinks, says
+**time's up!** (or your label, like **tea!**) — and plays a system chime every couple of
+seconds — unless **Timer ▸ Silent (no chime)** is ticked, in which case he only throbs
+and shouts. Silent is saved, so it stays on for later timers. If he was paused, he unpauses. Click him, or use **Timer ▸ Stop alarm**, to
+quiet him; otherwise he gives up after 90 seconds. Unlike a Claude alert, Claude moving
+on or switching to Ghostty doesn't stop it.
+
+Starting a new timer replaces the old one. **Cancel timer** drops one that hasn't rung.
+If a timer comes due while Clawd isn't running, it rings when he next starts — unless
+that's more than an hour late.
 
 ## Picking his window
 
@@ -228,6 +267,7 @@ the same code translated.
 | The artwork | `Character.cs` — `DrawingContext` | `Character.swift` — `CGContext` |
 | The overlay window | `Overlay.cs` — layered `Window` | `Overlay.swift` — non-activating `NSPanel` |
 | Icon and menu | `Tray.cs` — `NotifyIcon` | `Tray.swift` — `NSStatusItem` |
+| Timers and alarms | `AlarmClock.cs` | `AlarmClock.swift` |
 | Persistence, entry point | `Settings.cs`, `App.cs` | `Settings.swift`, `main.swift` |
 
 Some details that matter:

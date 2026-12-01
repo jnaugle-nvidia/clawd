@@ -18,6 +18,7 @@ namespace Clawd
 
         readonly Settings cfg;
         readonly Overlay overlay;
+        readonly AlarmClock alarm;
         readonly NotifyIcon icon;
         readonly ContextMenuStrip menu;
         IntPtr hIcon = IntPtr.Zero;
@@ -26,11 +27,19 @@ namespace Clawd
         ToolStripMenuItem miDance, miGlitch, miClaude, miActivity;
         ToolStripMenuItem miClaudeStatus, miConnect, miDisconnect;
         ToolStripMenuItem miSmall, miMedium, miLarge;
+        ToolStripMenuItem miTimerStatus, miTimerStop, miTimerSilent;
+        string shownTip = "";
 
-        public Tray(Settings cfg, Overlay overlay)
+        // Preset lengths in the Timer submenu.
+        static readonly string[] PresetNames =
+            { "1 minute", "5 minutes", "10 minutes", "15 minutes", "25 minutes", "30 minutes", "1 hour" };
+        static readonly double[] PresetSeconds = { 60, 300, 600, 900, 1500, 1800, 3600 };
+
+        public Tray(Settings cfg, Overlay overlay, AlarmClock alarm)
         {
             this.cfg = cfg;
             this.overlay = overlay;
+            this.alarm = alarm;
 
             menu = new ContextMenuStrip();
             menu.ShowImageMargin = false;
@@ -43,6 +52,37 @@ namespace Clawd
             Add("Come here", delegate { overlay.Pet.ComeHere(); });
             Add("Say something", delegate { overlay.Pet.Speak(); });
             Add("Dance!", delegate { overlay.Pet.ForceDance(); });
+
+            // Timer: presets, a custom length or time of day, and a way to stop it.
+            ToolStripMenuItem timerItem = new ToolStripMenuItem("Timer");
+            miTimerStatus = new ToolStripMenuItem("No timer running");
+            miTimerStatus.Enabled = false;
+            miTimerStop = new ToolStripMenuItem("Cancel timer");
+            miTimerStop.Click += delegate { alarm.Stop(); };
+            timerItem.DropDownItems.Add(miTimerStatus);
+            timerItem.DropDownItems.Add(miTimerStop);
+            timerItem.DropDownItems.Add(new ToolStripSeparator());
+            for (int i = 0; i < PresetNames.Length; i++)
+            {
+                double secs = PresetSeconds[i];
+                ToolStripMenuItem mi = new ToolStripMenuItem(PresetNames[i]);
+                mi.Click += delegate { alarm.StartFor(secs, ""); };
+                timerItem.DropDownItems.Add(mi);
+            }
+            timerItem.DropDownItems.Add(new ToolStripSeparator());
+            ToolStripMenuItem custom = new ToolStripMenuItem("Custom timer or alarm…");
+            custom.Click += delegate { AskCustomTimer(); };
+            timerItem.DropDownItems.Add(custom);
+            timerItem.DropDownItems.Add(new ToolStripSeparator());
+            miTimerSilent = new ToolStripMenuItem("Silent (no chime)");
+            miTimerSilent.Click += delegate
+            {
+                cfg.TimerSilent = !cfg.TimerSilent;
+                cfg.Save();
+                miTimerSilent.Checked = cfg.TimerSilent;
+            };
+            timerItem.DropDownItems.Add(miTimerSilent);
+            menu.Items.Add(timerItem);
             menu.Items.Add(new ToolStripSeparator());
 
             miFollow = Add("Follow my cursor", delegate
@@ -115,7 +155,7 @@ namespace Clawd
             {
                 cfg.ClaudeAlert = !cfg.ClaudeAlert;
                 cfg.Save();
-                if (!cfg.ClaudeAlert) overlay.Pet.Acknowledge();
+                if (!cfg.ClaudeAlert) overlay.Pet.AcknowledgeClaude();
             };
             claude.DropDownItems.Add(miClaudeStatus);
             claude.DropDownItems.Add(miConnect);
@@ -148,6 +188,91 @@ namespace Clawd
             {
                 if (e.Button == MouseButtons.Left) overlay.Pet.ComeHere();
             };
+
+            alarm.Changed = ShowCountdown;
+            ShowCountdown();
+        }
+
+        // ---- timer ----
+
+        // One box for both kinds: a length ("25m", "1h30m") or a time of day ("3:45pm").
+        void AskCustomTimer()
+        {
+            using (Form f = new Form())
+            {
+                f.Text = "Set a timer or alarm";
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.MaximizeBox = false;
+                f.MinimizeBox = false;
+                f.StartPosition = FormStartPosition.CenterScreen;
+                f.TopMost = true;
+                f.AutoScaleMode = AutoScaleMode.Font;
+                f.ClientSize = new Size(320, 168);
+
+                System.Windows.Forms.Label help = new System.Windows.Forms.Label();
+                help.Text = "How long, like 25m, 1h30m or 90s.\nOr a time of day, like 3:45pm or 15:45.";
+                help.SetBounds(12, 10, 296, 36);
+                TextBox when = new TextBox();
+                when.SetBounds(12, 52, 296, 24);
+                System.Windows.Forms.Label forLabel = new System.Windows.Forms.Label();
+                forLabel.Text = "What's it for? (optional)";
+                forLabel.SetBounds(12, 82, 296, 18);
+                TextBox label = new TextBox();
+                label.SetBounds(12, 102, 296, 24);
+                Button ok = new Button();
+                ok.Text = "Start";
+                ok.SetBounds(152, 134, 75, 26);
+                Button cancel = new Button();
+                cancel.Text = "Cancel";
+                cancel.DialogResult = DialogResult.Cancel;
+                cancel.SetBounds(233, 134, 75, 26);
+
+                ok.Click += delegate
+                {
+                    DateTime? end = AlarmClock.Parse(when.Text);
+                    if (end == null)
+                    {
+                        help.Text = "Couldn't read \"" + when.Text + "\".\nTry 25m, 1h30m, 90s, 3:45pm or 15:45.";
+                        when.Focus();
+                        when.SelectAll();
+                        return;
+                    }
+                    alarm.Start(end.Value, label.Text);
+                    f.DialogResult = DialogResult.OK;
+                };
+
+                f.Controls.AddRange(new Control[] { help, when, forLabel, label, ok, cancel });
+                f.AcceptButton = ok;
+                f.CancelButton = cancel;
+                f.Shown += delegate { f.Activate(); when.Focus(); };
+                f.ShowDialog();
+            }
+        }
+
+        // The countdown in the tray icon's tooltip, while a timer runs.
+        void ShowCountdown()
+        {
+            string tip = alarm.Running ? "Clawd — " + AlarmClock.Format(alarm.Remaining) + " left" : "Clawd";
+            if (tip == shownTip) return;
+            shownTip = tip;
+            icon.Text = tip.Length <= 63 ? tip : tip.Substring(0, 63);    // NotifyIcon's limit
+            RefreshTimer();
+        }
+
+        string TimerStatus()
+        {
+            if (alarm.Ringing) return "Ringing";
+            if (!alarm.Running) return "No timer running";
+            string what = alarm.Label.Length == 0 ? "" : alarm.Label.Replace("&", "&&") + " — ";
+            return what + AlarmClock.Format(alarm.Remaining) + " left (rings at " + alarm.EndsAt.ToString("t") + ")";
+        }
+
+        void RefreshTimer()
+        {
+            miTimerStatus.Text = TimerStatus();
+            miTimerStop.Text = alarm.Ringing ? "Stop alarm" : "Cancel timer";
+            miTimerStop.Enabled = alarm.Running || alarm.Ringing;
+            miTimerSilent.Checked = cfg.TimerSilent;
         }
 
         static void ShowError(string text)
@@ -271,6 +396,7 @@ namespace Clawd
             miSmall.Checked = cfg.Scale < 0.85;
             miMedium.Checked = cfg.Scale >= 0.85 && cfg.Scale < 1.2;
             miLarge.Checked = cfg.Scale >= 1.2;
+            RefreshTimer();
         }
 
         public void ShowMenu()

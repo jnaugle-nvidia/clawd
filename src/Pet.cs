@@ -48,6 +48,10 @@ namespace Clawd
         // "Claude needs you", read by the renderer
         public double NeedsYouScale = 1; // 1 normally; throbs bigger and smaller while alerting
 
+        // The countdown he keeps in his speech bubble while a timer runs; "" when none is.
+        // Set by AlarmClock.
+        public string TimerText = "";
+
         public WindowWatcher Watcher { get { return watcher; } }
         public double Clock { get { return t; } }
         public MusicMeter Music { get { return music; } }
@@ -87,7 +91,9 @@ namespace Clawd
 
         readonly ClaudeWatch claude = new ClaudeWatch();
         double needsYouT, needsYouSayT;
-        string needsYouWord = "";
+        string needsYouLine = "";
+        string timerShown = "";             // the countdown line currently in the bubble
+        bool alarmRinging;                  // the alert is a timer going off, not Claude
         double busyT, workSparkT;      // Claude Code is working; how long that lasts
         string activityText = "";
 
@@ -238,20 +244,46 @@ namespace Clawd
         // until you click him, switch to Ghostty, or NeedsYouFor runs out.
         public void ClaudeNeedsYou(string word)
         {
+            if (alarmRinging) return;           // a timer going off outranks Claude
             WakeUp();
             needsYouT = NeedsYouFor;
             needsYouSayT = 0;
-            needsYouWord = word;
+            needsYouLine = word == "done" ? "claude's done!" : "claude needs you!";
             Emit(3, 1);
         }
 
+        // A timer or alarm went off. Same throb and shouting as Claude needing you, but only
+        // clicking him (or Stop alarm in the menu) quiets it: Claude moving on or a switch to
+        // Ghostty has nothing to do with your tea.
+        public void RingAlarm(string line)
+        {
+            WakeUp();
+            needsYouT = NeedsYouFor;
+            needsYouSayT = 0;
+            needsYouLine = line;
+            alarmRinging = true;
+            SetMood(Mood.Surprised, 1);
+            Emit(3, 2);
+        }
+
+        // Quiets any alert: clicking him, dragging him, Stop alarm.
         public void Acknowledge()
         {
+            alarmRinging = false;
             if (needsYouT <= 0) return;
             needsYouT = 0;
             Say = ""; SayT = 0;
             SetMood(Mood.Happy, 1.2);
         }
+
+        // Quiets a Claude alert only; a ringing alarm keeps going.
+        public void AcknowledgeClaude()
+        {
+            if (alarmRinging) return;
+            Acknowledge();
+        }
+
+        public bool AlarmRinging { get { return alarmRinging && needsYouT > 0; } }
 
         // ---- what Claude is doing ----
 
@@ -278,7 +310,7 @@ namespace Clawd
                 return;
             }
 
-            Acknowledge();          // Claude is moving again, so you must have answered
+            AcknowledgeClaude();    // Claude is moving again, so you must have answered
             busyT = 45;
             if (!cfg.ClaudeActivity) return;
             string text; Mood mood;
@@ -374,7 +406,7 @@ namespace Clawd
                 if (needsYouSayT <= 0)
                 {
                     needsYouSayT = 6;
-                    SayText(needsYouWord == "done" ? "claude's done!" : "claude needs you!", 4);
+                    SayText(needsYouLine, 4);
                     Emit(3, 1);
                 }
                 if (needsYouT <= 0) Acknowledge();
@@ -383,6 +415,25 @@ namespace Clawd
             {
                 NeedsYouScale += (1 - NeedsYouScale) * Math.Min(1, dt * 12);
                 if (Math.Abs(NeedsYouScale - 1) < 0.005) NeedsYouScale = 1;
+            }
+        }
+
+        // While a timer runs the countdown is his resting bubble: anything else he says
+        // (Claude activity, a quip, an alert) takes the bubble for a moment, then it comes back.
+        void UpdateTimerBubble()
+        {
+            if (TimerText.Length == 0)
+            {
+                if (timerShown.Length > 0 && Say == timerShown) { Say = ""; SayT = 0; }
+                timerShown = "";
+                return;
+            }
+            if (NeedsYou) return;
+            if (SayT <= 0 || Say == timerShown)
+            {
+                Say = TimerText;
+                SayT = 1.0;              // held, never fading, for as long as the timer runs
+                timerShown = TimerText;
             }
         }
 
@@ -411,6 +462,7 @@ namespace Clawd
             bool wantDance = (cfg.Dance && music.MusicActive) || forcedDanceT > 0;
 
             UpdateClaude(dt);
+            UpdateTimerBubble();
 
             double idle = Native.IdleSeconds();
             if (State != PetState.Drag && State != PetState.Toss)
@@ -805,7 +857,7 @@ namespace Clawd
 
         void OnForegroundChanged(DeskWindow w)
         {
-            if (NeedsYou && w.AppName.ToLowerInvariant().Contains("ghostty")) Acknowledge();   // you went to answer
+            if (NeedsYou && w.AppName.ToLowerInvariant().Contains("ghostty")) AcknowledgeClaude();   // you went to answer
             if (!cfg.Perch) return;
             if (pinnedHwnd != IntPtr.Zero) return;   // the user picked his window: alt-tab doesn't move him
             if (perchHwnd != IntPtr.Zero) return;    // already perched: he stays until released
