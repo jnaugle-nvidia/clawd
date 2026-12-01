@@ -7,6 +7,7 @@ public final class Tray: NSObject, NSMenuDelegate
 {
     private let cfg: Settings
     private let overlay: Overlay
+    private let alarm: AlarmClock
     private let item: NSStatusItem
     private let menu = NSMenu()
 
@@ -28,11 +29,25 @@ public final class Tray: NSObject, NSMenuDelegate
     private var miSmall: NSMenuItem!
     private var miMedium: NSMenuItem!
     private var miLarge: NSMenuItem!
+    private var miXLarge: NSMenuItem!
+    private var miHuge: NSMenuItem!
+    private var miTimerStatus: NSMenuItem!
+    private var miTimerStop: NSMenuItem!
+    private var miTimerSilent: NSMenuItem!
+    private var shownCountdown = ""
 
-    public init(_ cfg: Settings, _ overlay: Overlay)
+    // Preset lengths in the Timer submenu: label, seconds.
+    private static let Presets: [(String, Double)] =
+    [
+        ("1 minute", 60), ("5 minutes", 300), ("10 minutes", 600), ("15 minutes", 900),
+        ("25 minutes", 1500), ("30 minutes", 1800), ("1 hour", 3600)
+    ]
+
+    public init(_ cfg: Settings, _ overlay: Overlay, _ alarm: AlarmClock)
     {
         self.cfg = cfg
         self.overlay = overlay
+        self.alarm = alarm
         self.item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
@@ -47,6 +62,30 @@ public final class Tray: NSObject, NSMenuDelegate
         menu.addItem(Add("Come here", #selector(OnComeHere)))
         menu.addItem(Add("Say something", #selector(OnSay)))
         menu.addItem(Add("Dance!", #selector(OnDance)))
+
+        // Timer: presets, a custom length or time of day, and a way to stop it.
+        let timerItem = NSMenuItem(title: "Timer", action: nil, keyEquivalent: "")
+        let timerMenu = NSMenu()
+        timerMenu.autoenablesItems = false
+        miTimerStatus = NSMenuItem(title: "No timer running", action: nil, keyEquivalent: "")
+        miTimerStatus.isEnabled = false
+        miTimerStop = Add("Cancel timer", #selector(OnTimerStop))
+        timerMenu.addItem(miTimerStatus)
+        timerMenu.addItem(miTimerStop)
+        timerMenu.addItem(.separator())
+        for (i, p) in Tray.Presets.enumerated()
+        {
+            let mi = Add(p.0, #selector(OnTimerPreset(_:)))
+            mi.tag = i
+            timerMenu.addItem(mi)
+        }
+        timerMenu.addItem(.separator())
+        timerMenu.addItem(Add("Custom timer or alarm…", #selector(OnTimerCustom)))
+        timerMenu.addItem(.separator())
+        miTimerSilent = Add("Silent (no chime)", #selector(OnTimerSilent))
+        timerMenu.addItem(miTimerSilent)
+        timerItem.submenu = timerMenu
+        menu.addItem(timerItem)
         menu.addItem(.separator())
 
         miFollow = Add("Follow my cursor", #selector(OnFollow))
@@ -89,7 +128,9 @@ public final class Tray: NSObject, NSMenuDelegate
         miSmall = Add("Small", #selector(OnSmall))
         miMedium = Add("Medium", #selector(OnMedium))
         miLarge = Add("Large", #selector(OnLarge))
-        for mi in [miSmall, miMedium, miLarge] { sizes.addItem(mi!) }
+        miXLarge = Add("Extra large", #selector(OnXLarge))
+        miHuge = Add("Huge", #selector(OnHuge))
+        for mi in [miSmall, miMedium, miLarge, miXLarge, miHuge] { sizes.addItem(mi!) }
         size.submenu = sizes
         menu.addItem(size)
 
@@ -104,6 +145,9 @@ public final class Tray: NSObject, NSMenuDelegate
         item.button?.image = BuildIcon(18)
         item.button?.toolTip = "Clawd"
         item.menu = menu
+
+        alarm.Changed = { [weak self] in self?.ShowCountdown() }
+        ShowCountdown()
     }
 
     private func Add(_ text: String, _ sel: Selector) -> NSMenuItem
@@ -119,6 +163,88 @@ public final class Tray: NSObject, NSMenuDelegate
     @objc private func OnSay() { overlay.Pet.Speak() }
     @objc private func OnDance() { overlay.Pet.ForceDance() }
 
+    // ---- timer ----
+
+    @objc private func OnTimerPreset(_ sender: NSMenuItem)
+    {
+        let p = Tray.Presets[sender.tag]
+        alarm.StartFor(p.1, "")
+    }
+
+    @objc private func OnTimerStop() { alarm.Stop() }
+
+    @objc private func OnTimerSilent()
+    {
+        cfg.TimerSilent = !cfg.TimerSilent
+        cfg.Save()
+        miTimerSilent.state = cfg.TimerSilent ? .on : .off
+    }
+
+    // One box for both kinds: a length ("25m", "1h30m") or a time of day ("3:45pm").
+    @objc private func OnTimerCustom()
+    {
+        let a = NSAlert()
+        a.messageText = "Set a timer or alarm"
+        a.informativeText = "How long, like 25m, 1h30m or 90s.\nOr a time of day, like 3:45pm or 15:45."
+        a.addButton(withTitle: "Start")
+        a.addButton(withTitle: "Cancel")
+
+        let when = NSTextField(frame: NSRect(x: 0, y: 30, width: 240, height: 24))
+        when.placeholderString = "25m"
+        let label = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        label.placeholderString = "What's it for? (optional)"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 54))
+        box.addSubview(when)
+        box.addSubview(label)
+        a.accessoryView = box
+        a.window.initialFirstResponder = when
+
+        NSApp.activate(ignoringOtherApps: true)
+        while a.runModal() == .alertFirstButtonReturn
+        {
+            if let end = AlarmClock.Parse(when.stringValue)
+            {
+                alarm.Start(end, label.stringValue)
+                return
+            }
+            a.informativeText = "Couldn't read \"\(when.stringValue)\". Try 25m, 1h30m, 90s, 3:45pm or 15:45."
+        }
+    }
+
+    // The countdown beside the crab in the menu bar, while a timer runs.
+    private func ShowCountdown()
+    {
+        guard let button = item.button else { return }
+        let text = alarm.Running ? " " + AlarmClock.Format(alarm.Remaining) : ""
+        if text == shownCountdown { return }
+        shownCountdown = text
+        item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button.imagePosition = text.isEmpty ? .imageOnly : .imageLeft
+        button.attributedTitle = NSAttributedString(string: text, attributes:
+            [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
+        button.toolTip = alarm.Running ? "Clawd — " + TimerStatus() : "Clawd"
+        RefreshTimer()
+    }
+
+    private func TimerStatus() -> String
+    {
+        if alarm.Ringing { return "Ringing" }
+        if !alarm.Running { return "No timer running" }
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        let what = alarm.Label.isEmpty ? "" : alarm.Label + " — "
+        return what + AlarmClock.Format(alarm.Remaining) + " left (rings at " + f.string(from: alarm.EndsAt) + ")"
+    }
+
+    private func RefreshTimer()
+    {
+        miTimerStatus.title = TimerStatus()
+        miTimerStop.title = alarm.Ringing ? "Stop alarm" : "Cancel timer"
+        miTimerStop.isEnabled = alarm.Running || alarm.Ringing
+        miTimerSilent.state = cfg.TimerSilent ? .on : .off
+    }
+
     @objc private func OnFollow() { cfg.FollowCursor = !cfg.FollowCursor; cfg.Save() }
     @objc private func OnPerch() { cfg.Perch = !cfg.Perch; cfg.Save() }
     @objc private func OnDanceToMusic() { cfg.Dance = !cfg.Dance; cfg.Save() }
@@ -127,7 +253,7 @@ public final class Tray: NSObject, NSMenuDelegate
     {
         cfg.ClaudeAlert = !cfg.ClaudeAlert
         cfg.Save()
-        if !cfg.ClaudeAlert { overlay.Pet.Acknowledge() }
+        if !cfg.ClaudeAlert { overlay.Pet.AcknowledgeClaude() }
     }
     @objc private func OnActivity() { cfg.ClaudeActivity = !cfg.ClaudeActivity; cfg.Save() }
 
@@ -175,6 +301,8 @@ public final class Tray: NSObject, NSMenuDelegate
     @objc private func OnSmall() { SetScale(0.72) }
     @objc private func OnMedium() { SetScale(1.0) }
     @objc private func OnLarge() { SetScale(1.45) }
+    @objc private func OnXLarge() { SetScale(2.2) }     // big enough to spot across the room
+    @objc private func OnHuge() { SetScale(3.0) }
 
     private func SetScale(_ s: Double)
     {
@@ -282,7 +410,10 @@ public final class Tray: NSObject, NSMenuDelegate
         miStartup.state = IsStartupEnabled() ? .on : .off
         miSmall.state = cfg.Scale < 0.85 ? .on : .off
         miMedium.state = (cfg.Scale >= 0.85 && cfg.Scale < 1.2) ? .on : .off
-        miLarge.state = cfg.Scale >= 1.2 ? .on : .off
+        miLarge.state = (cfg.Scale >= 1.2 && cfg.Scale < 1.8) ? .on : .off
+        miXLarge.state = (cfg.Scale >= 1.8 && cfg.Scale < 2.6) ? .on : .off
+        miHuge.state = cfg.Scale >= 2.6 ? .on : .off
+        RefreshTimer()
     }
 
     public func ShowMenu()

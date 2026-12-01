@@ -29,7 +29,8 @@ namespace Clawd
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
                 Overlay overlay = new Overlay(cfg, watcher);
-                Tray tray = new Tray(cfg, overlay);
+                AlarmClock alarm = new AlarmClock(cfg, overlay);
+                Tray tray = new Tray(cfg, overlay, alarm);
                 overlay.MenuRequested = tray.ShowMenu;
 
                 overlay.Show();

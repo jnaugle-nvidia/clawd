@@ -76,6 +76,8 @@ The menu (right-click him, or the tray / menu-bar icon):
 
 - **Come here** / **Say something** / **Dance!** — Dance! forces a 12-second dance,
   synced to real music if any is playing, otherwise to his internal 128 bpm
+- **Timer ▸** — a countdown or an alarm; he throbs, chimes and shouts when it's up
+  (see [Timers and alarms](#timers-and-alarms))
 - **Follow my cursor** — he orbits your pointer instead of wandering
 - **Perch on windows** — on by default; turn it off and he ignores your windows
 - **Perch on ▸** — the windows open right now. Pick one and he flies over and *stays*
@@ -88,25 +90,62 @@ The menu (right-click him, or the tray / menu-bar icon):
   is doing and alerts you when it needs you (see [Claude Code](#claude-code))
 - **Chatty** — the occasional short remark
 - **Click through pet** — he stops intercepting clicks entirely; purely decorative
-- **Size** — Small / Medium / Large
+- **Size** — Small / Medium / Large / Extra large / Huge. The two biggest are for spotting
+  him from across the room, or out of the corner of your eye on a big screen
 - **Pause** — hide him without quitting
 - **Start with Windows** / **Open at login**, **Quit**
 
 Settings persist in `%APPDATA%\Clawd\settings.ini` on Windows and
 `~/Library/Application Support/Clawd/settings.ini` on macOS. Same file format. The
 **Perch on** choice is deliberately not saved — window handles don't survive a restart.
+A running timer *is* saved, so quitting Clawd doesn't lose it.
+
+## Timers and alarms
+
+**Timer ▸** sets one timer at a time:
+
+- **Presets** — 1, 5, 10, 15, 25 and 30 minutes, and 1 hour.
+- **Custom timer or alarm…** — type a length or a time of day, plus an optional label:
+
+  | You type | It rings |
+  | --- | --- |
+  | `25`, `25m`, `25 min` | in 25 minutes (a bare number is minutes) |
+  | `1h30m`, `1 hr 15 min`, `1.5h` | in that long (up to 24 hours) |
+  | `90s` | in 90 seconds |
+  | `3:45pm`, `7am`, `3:45 p.m.` | at that time, today or tomorrow |
+  | `15:45` | at that time (24-hour) |
+  | `9:30` | at whichever of 9:30 or 21:30 comes first |
+
+  Anything with a colon or am/pm is a time of day; anything else is a length.
+
+While it runs, he holds the countdown up in his speech bubble — `4:32 left`, or
+`tea 4:32` with a label. Anything else he says (Claude activity, a remark, an alert)
+borrows the bubble for a few seconds, then the countdown comes back. The time left also
+shows next to the crab in the menu bar *(macOS)* or in the tray icon's tooltip
+*(Windows)*, and at the top of the **Timer** submenu along with the time it rings.
+Timers of 5 minutes or longer get a **1 minute left!** heads-up.
+
+When it's up he does what he does when Claude needs you — grows and shrinks, says
+**time's up!** (or your label, like **tea!**) — and plays a system chime every couple of
+seconds — unless **Timer ▸ Silent (no chime)** is ticked, in which case he only throbs
+and shouts. Silent is saved, so it stays on for later timers. If he was paused, he unpauses. Click him, or use **Timer ▸ Stop alarm**, to
+quiet him; otherwise he gives up after 90 seconds. Unlike a Claude alert, Claude moving
+on or switching to Ghostty doesn't stop it.
+
+Starting a new timer replaces the old one. **Cancel timer** drops one that hasn't rung.
+If a timer comes due while Clawd isn't running, it rings when he next starts — unless
+that's more than an hour late.
 
 ## Picking his window
 
-Normally he goes wherever your attention goes. **Perch on ▸** overrides that: the submenu
+Normally he perches on the window you're working in and stays there until he's released
+(see [What he does on his own](#what-he-does-on-his-own)). **Perch on ▸** overrides that: the submenu
 lists the windows that are open at the moment you open it, and picking one pins him to
 that window and nothing else.
 
-Pinned, he behaves differently in three ways:
+Pinned, he behaves differently in two ways:
 
-- **Alt-tabbing doesn't move him.** He ignores the foreground window changing.
-- **He doesn't wander off.** The usual "sat here long enough, time to move on" timer
-  keeps resetting.
+- **Alt-tabbing doesn't move him,** even while he's flying around between perches.
 - **He comes back.** Startle him, throw him across the screen, or minimise the window and
   he returns to it as soon as it's on screen again. If it stays gone for 30 seconds — you
   closed it — he gives up and goes back to roaming.
@@ -199,8 +238,11 @@ file. No server, no network, no permissions, nothing to install.
 - **Perches.** Sits on a window's top edge and walks along it. On a maximised window
   he sits on the title bar. He re-reads the window's real bounds every frame, so he
   rides along when you move or resize it, and hops off startled if it closes or minimises.
-- **Follows your attention.** When the foreground window changes he reacts and flies
-  over to the new one (rate-limited, so alt-tabbing doesn't send him into a frenzy).
+- **Stays until released.** Once perched he stays put: switching apps, clicking him, a
+  quick swipe of the cursor and dozing off don't move him. Drag him off, use **Come here**,
+  or close the window to set him free.
+- **Follows your attention.** While he isn't perched, a change of foreground window sends
+  him over to the new one (rate-limited, so alt-tabbing doesn't send him into a frenzy).
   Unless you've pinned him to one window — see [Picking his window](#picking-his-window).
 - **Watches the cursor.** His eyes track your pointer wherever it is on screen.
 - **Sleeps.** After 3 minutes with no keyboard or mouse input he settles down, shuts his
@@ -226,6 +268,7 @@ the same code translated.
 | The artwork | `Character.cs` — `DrawingContext` | `Character.swift` — `CGContext` |
 | The overlay window | `Overlay.cs` — layered `Window` | `Overlay.swift` — non-activating `NSPanel` |
 | Icon and menu | `Tray.cs` — `NotifyIcon` | `Tray.swift` — `NSStatusItem` |
+| Timers and alarms | `AlarmClock.cs` | `AlarmClock.swift` |
 | Persistence, entry point | `Settings.cs`, `App.cs` | `Settings.swift`, `main.swift` |
 
 Some details that matter:

@@ -48,6 +48,10 @@ namespace Clawd
         // "Claude needs you", read by the renderer
         public double NeedsYouScale = 1; // 1 normally; throbs bigger and smaller while alerting
 
+        // The countdown he keeps in his speech bubble while a timer runs; "" when none is.
+        // Set by AlarmClock.
+        public string TimerText = "";
+
         public WindowWatcher Watcher { get { return watcher; } }
         public double Clock { get { return t; } }
         public MusicMeter Music { get { return music; } }
@@ -64,7 +68,7 @@ namespace Clawd
         readonly Random rnd = new Random();
 
         double t;
-        double pollT, moodT, blinkT, blinkPhase, wanderT, walkT, perchTimer, perchIdleT;
+        double pollT, moodT, blinkT, blinkPhase, wanderT, walkT, perchIdleT;
         double zT, quipT, noticeCool, startleCool, dash, settleT, tossT, orbitA;
         double wanderX, wanderY, sleepX, sleepY;
         double grabDX, grabDY, dragVX, dragVY;
@@ -87,7 +91,9 @@ namespace Clawd
 
         readonly ClaudeWatch claude = new ClaudeWatch();
         double needsYouT, needsYouSayT;
-        string needsYouWord = "";
+        string needsYouLine = "";
+        string timerShown = "";             // the countdown line currently in the bubble
+        bool alarmRinging;                  // the alert is a timer going off, not Claude
         double busyT, workSparkT;      // Claude Code is working; how long that lasts
         string activityText = "";
 
@@ -130,6 +136,7 @@ namespace Clawd
             danceCool = 4;                 // called mid-dance: sit this one out
             danceOnPerch = false;
             State = PetState.Hover;
+            perchHwnd = IntPtr.Zero;       // calling him over is one way to get him off a perch
             POINT c; Native.GetCursorPos(out c);
             wanderX = c.X;
             wanderY = c.Y - R * 1.5;
@@ -157,14 +164,13 @@ namespace Clawd
             GoPerch(w);
         }
 
-        // Back to roaming. He sits out the rest of this perch, then carries on as before.
+        // Back to roaming. He stays on the window he is on until he's released, then carries on.
         public void Unpin()
         {
             if (pinnedHwnd == IntPtr.Zero) return;
             pinnedHwnd = IntPtr.Zero;
             pinRetryT = 0;
             pinLostT = 0;
-            if (perchTimer > 8) perchTimer = 8;
         }
 
         public void PetIt()
@@ -173,7 +179,6 @@ namespace Clawd
             SetMood(Mood.Happy, 2.2);
             Emit(1, 5);
             VY -= 380;
-            if (State == PetState.Perch) perchTimer = Math.Max(perchTimer, 8);
         }
 
         public void Speak()
@@ -216,11 +221,14 @@ namespace Clawd
             if (State != PetState.Drag) return;
             if (wasClick)
             {
-                State = PetState.Hover;
-                NewWanderTarget();
+                // A click is a pat, not a release: a perched pet hops straight back on.
+                RECT r;
+                if (watcher.TryLive(perchHwnd, out r)) State = PetState.Approach;
+                else { perchHwnd = IntPtr.Zero; State = PetState.Hover; NewWanderTarget(); }
                 PetIt();
                 return;
             }
+            perchHwnd = IntPtr.Zero;       // dragged off and thrown: released
             State = PetState.Toss;
             VX = Clamp(dragVX, -2600, 2600);
             VY = Clamp(dragVY, -2600, 2600);
@@ -236,20 +244,46 @@ namespace Clawd
         // until you click him, switch to Ghostty, or NeedsYouFor runs out.
         public void ClaudeNeedsYou(string word)
         {
+            if (alarmRinging) return;           // a timer going off outranks Claude
             WakeUp();
             needsYouT = NeedsYouFor;
             needsYouSayT = 0;
-            needsYouWord = word;
+            needsYouLine = word == "done" ? "claude's done!" : "claude needs you!";
             Emit(3, 1);
         }
 
+        // A timer or alarm went off. Same throb and shouting as Claude needing you, but only
+        // clicking him (or Stop alarm in the menu) quiets it: Claude moving on or a switch to
+        // Ghostty has nothing to do with your tea.
+        public void RingAlarm(string line)
+        {
+            WakeUp();
+            needsYouT = NeedsYouFor;
+            needsYouSayT = 0;
+            needsYouLine = line;
+            alarmRinging = true;
+            SetMood(Mood.Surprised, 1);
+            Emit(3, 2);
+        }
+
+        // Quiets any alert: clicking him, dragging him, Stop alarm.
         public void Acknowledge()
         {
+            alarmRinging = false;
             if (needsYouT <= 0) return;
             needsYouT = 0;
             Say = ""; SayT = 0;
             SetMood(Mood.Happy, 1.2);
         }
+
+        // Quiets a Claude alert only; a ringing alarm keeps going.
+        public void AcknowledgeClaude()
+        {
+            if (alarmRinging) return;
+            Acknowledge();
+        }
+
+        public bool AlarmRinging { get { return alarmRinging && needsYouT > 0; } }
 
         // ---- what Claude is doing ----
 
@@ -276,7 +310,7 @@ namespace Clawd
                 return;
             }
 
-            Acknowledge();          // Claude is moving again, so you must have answered
+            AcknowledgeClaude();    // Claude is moving again, so you must have answered
             busyT = 45;
             if (!cfg.ClaudeActivity) return;
             string text; Mood mood;
@@ -372,7 +406,7 @@ namespace Clawd
                 if (needsYouSayT <= 0)
                 {
                     needsYouSayT = 6;
-                    SayText(needsYouWord == "done" ? "claude's done!" : "claude needs you!", 4);
+                    SayText(needsYouLine, 4);
                     Emit(3, 1);
                 }
                 if (needsYouT <= 0) Acknowledge();
@@ -381,6 +415,25 @@ namespace Clawd
             {
                 NeedsYouScale += (1 - NeedsYouScale) * Math.Min(1, dt * 12);
                 if (Math.Abs(NeedsYouScale - 1) < 0.005) NeedsYouScale = 1;
+            }
+        }
+
+        // While a timer runs the countdown is his resting bubble: anything else he says
+        // (Claude activity, a quip, an alert) takes the bubble for a moment, then it comes back.
+        void UpdateTimerBubble()
+        {
+            if (TimerText.Length == 0)
+            {
+                if (timerShown.Length > 0 && Say == timerShown) { Say = ""; SayT = 0; }
+                timerShown = "";
+                return;
+            }
+            if (NeedsYou) return;
+            if (SayT <= 0 || Say == timerShown)
+            {
+                Say = TimerText;
+                SayT = 1.0;              // held, never fading, for as long as the timer runs
+                timerShown = TimerText;
             }
         }
 
@@ -409,6 +462,7 @@ namespace Clawd
             bool wantDance = (cfg.Dance && music.MusicActive) || forcedDanceT > 0;
 
             UpdateClaude(dt);
+            UpdateTimerBubble();
 
             double idle = Native.IdleSeconds();
             if (State != PetState.Drag && State != PetState.Toss)
@@ -540,14 +594,7 @@ namespace Clawd
             PerchPoint(r, out tx, out ty);
             Spring(tx, ty, dt, 44, 11);
             Grounded = true;
-
-            perchTimer -= dt;
-            if (perchTimer <= 0)
-            {
-                // The pinned window is home: he re-ups the timer instead of wandering off.
-                if (perchHwnd == pinnedHwnd) perchTimer = 20;
-                else LeavePerch(false);
-            }
+            // No timer: he stays until he's dragged off, called over, or the window goes away.
         }
 
         // Sit on the window's top edge; on a maximised window sit on the title bar itself.
@@ -567,7 +614,6 @@ namespace Clawd
         {
             perchHwnd = h;
             perchFrac = 0.1 + rnd.NextDouble() * 0.55;
-            perchTimer = 16 + rnd.NextDouble() * 28;
             State = PetState.Approach;
         }
 
@@ -625,10 +671,10 @@ namespace Clawd
             {
                 State = PetState.Perch;
                 walkT = 2;
-                if (perchTimer < 8) perchTimer = 8;
             }
             else
             {
+                perchHwnd = IntPtr.Zero;
                 State = PetState.Hover;
                 NewWanderTarget();
             }
@@ -747,8 +793,10 @@ namespace Clawd
         void WakeUp()
         {
             if (State != PetState.Sleep) return;
-            State = PetState.Hover;
-            NewWanderTarget();
+            // Dozed off on a window: wake up still on it.
+            RECT r;
+            if (watcher.TryLive(perchHwnd, out r)) State = PetState.Approach;
+            else { perchHwnd = IntPtr.Zero; State = PetState.Hover; NewWanderTarget(); }
             SetMood(Mood.Surprised, 0.9);
             Emit(0, 5);
             perchIdleT = 4;
@@ -803,15 +851,16 @@ namespace Clawd
             double dx = X - cx, dy = Y - cy, len = Math.Max(1, Math.Sqrt(dx * dx + dy * dy));
             VX += dx / len * 620;
             VY += dy / len * 620 - 180;
-            if (State == PetState.Perch) LeavePerch(true);
-            else if (State == PetState.Dance) { danceCool = 3; danceOnPerch = false; LeaveDance(); }
+            // A perched pet flinches but holds on; only a drag gets him off.
+            if (State == PetState.Dance) { danceCool = 3; danceOnPerch = false; LeaveDance(); }
         }
 
         void OnForegroundChanged(DeskWindow w)
         {
-            if (NeedsYou && w.AppName.ToLowerInvariant().Contains("ghostty")) Acknowledge();   // you went to answer
+            if (NeedsYou && w.AppName.ToLowerInvariant().Contains("ghostty")) AcknowledgeClaude();   // you went to answer
             if (!cfg.Perch) return;
             if (pinnedHwnd != IntPtr.Zero) return;   // the user picked his window: alt-tab doesn't move him
+            if (perchHwnd != IntPtr.Zero) return;    // already perched: he stays until released
             if (State == PetState.Drag || State == PetState.Toss || State == PetState.Dance) return;
             if (noticeCool > 0) return;
             noticeCool = 6;

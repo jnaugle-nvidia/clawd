@@ -47,6 +47,10 @@ public final class Pet
     // "Claude needs you", read by the renderer
     public var NeedsYouScale = 1.0       // 1 normally; throbs bigger and smaller while alerting
 
+    // The countdown he keeps in his speech bubble while a timer runs; "" when none is.
+    // Set by AlarmClock.
+    public var TimerText = ""
+
     public let Watcher: WindowWatcher
     public let Music = MusicMeter()
     public let Claude = ClaudeWatch()
@@ -60,7 +64,7 @@ public final class Pet
     private let cfg: Settings
 
     private var pollT = 0.0, moodT = 0.0, blinkT = 0.0, blinkPhase = 0.0
-    private var wanderT = 0.0, walkT = 0.0, perchTimer = 0.0, perchIdleT = 0.0
+    private var wanderT = 0.0, walkT = 0.0, perchIdleT = 0.0
     private var zT = 0.0, quipT = 0.0, noticeCool = 0.0, startleCool = 0.0
     private var dash = 0.0, settleT = 0.0, tossT = 0.0, orbitA = 0.0
     private var wanderX = 0.0, wanderY = 0.0, sleepX = 0.0, sleepY = 0.0
@@ -81,9 +85,11 @@ public final class Pet
     private var glitchNextT = 2.5, glitchBurstT = 0.0, glitchSeedT = 0.0
 
     private var needsYouT = 0.0, needsYouSayT = 0.0
-    private var needsYouWord = ""
+    private var needsYouLine = ""
+    private var alarmRinging = false            // the alert is a timer going off, not Claude
     private var busyT = 0.0, workSparkT = 0.0   // Claude Code is working; how long that lasts
     private var activityText = ""
+    private var timerShown = ""                 // the countdown line currently in the bubble
 
     private let SleepAfter = 180.0   // seconds idle before a nap
     private let Gravity = 1600.0
@@ -125,6 +131,7 @@ public final class Pet
         danceCool = 4                 // called mid-dance: sit this one out
         danceOnPerch = false
         State = .hover
+        perchWindow = 0               // calling him over is one way to get him off a perch
         let c = Native.CursorPos()
         wanderX = c.x
         wanderY = c.y - R * 1.5
@@ -152,14 +159,13 @@ public final class Pet
         GoPerch(w)
     }
 
-    // Back to roaming. He sits out the rest of this perch, then carries on as before.
+    // Back to roaming. He stays on the window he is on until he's released, then carries on.
     public func Unpin()
     {
         if PinnedWindow == 0 { return }
         PinnedWindow = 0
         pinRetryT = 0
         pinLostT = 0
-        perchTimer = min(perchTimer, 8)
     }
 
     public func PetIt()
@@ -168,7 +174,6 @@ public final class Pet
         SetMood(.happy, 2.2)
         Emit(1, 5)
         VY -= 380
-        if State == .perch { perchTimer = max(perchTimer, 8) }
     }
 
     public func Speak()
@@ -213,11 +218,13 @@ public final class Pet
         if State != .drag { return }
         if wasClick
         {
-            State = .hover
-            NewWanderTarget()
+            // A click is a pat, not a release: a perched pet hops straight back on.
+            if Watcher.TryLive(perchWindow) != nil { State = .approach }
+            else { perchWindow = 0; State = .hover; NewWanderTarget() }
             PetIt()
             return
         }
+        perchWindow = 0               // dragged off and thrown: released
         State = .toss
         VX = Pet.Clamp(dragVX, -2600, 2600)
         VY = Pet.Clamp(dragVY, -2600, 2600)
@@ -233,22 +240,47 @@ public final class Pet
     // until you click him, switch to Ghostty, or NeedsYouFor runs out.
     public func ClaudeNeedsYou(_ word: String)
     {
+        if alarmRinging { return }          // a timer going off outranks Claude
         WakeUp()
         needsYouT = NeedsYouFor
         needsYouSayT = 0
-        needsYouWord = word
+        needsYouLine = word == "done" ? "claude's done!" : "claude needs you!"
         Emit(3, 1)
     }
 
+    // A timer or alarm went off. Same throb and shouting as Claude needing you, but only
+    // clicking him (or Stop alarm in the menu) quiets it: Claude moving on or a switch to
+    // Ghostty has nothing to do with your tea.
+    public func RingAlarm(_ line: String)
+    {
+        WakeUp()
+        needsYouT = NeedsYouFor
+        needsYouSayT = 0
+        needsYouLine = line
+        alarmRinging = true
+        SetMood(.surprised, 1)
+        Emit(3, 2)
+    }
+
+    // Quiets any alert: clicking him, dragging him, Stop alarm.
     public func Acknowledge()
     {
+        alarmRinging = false
         if needsYouT <= 0 { return }
         needsYouT = 0
         Say = ""; SayT = 0
         SetMood(.happy, 1.2)
     }
 
+    // Quiets a Claude alert only; a ringing alarm keeps going.
+    public func AcknowledgeClaude()
+    {
+        if alarmRinging { return }
+        Acknowledge()
+    }
+
     public var NeedsYou: Bool { return needsYouT > 0 }
+    public var AlarmRinging: Bool { return alarmRinging && needsYouT > 0 }
     public var ClaudeBusy: Bool { return busyT > 0 }
 
     // ---- what Claude is doing ----
@@ -278,7 +310,7 @@ public final class Pet
             return
         }
 
-        Acknowledge()          // Claude is moving again, so you must have answered
+        AcknowledgeClaude()    // Claude is moving again, so you must have answered
         busyT = 45
         guard cfg.ClaudeActivity, let (text, mood) = Pet.Describe(e) else { return }
         WakeUp()
@@ -372,7 +404,7 @@ public final class Pet
             if needsYouSayT <= 0
             {
                 needsYouSayT = 6
-                SayText(needsYouWord == "done" ? "claude's done!" : "claude needs you!", 4)
+                SayText(needsYouLine, 4)
                 Emit(3, 1)
             }
             if needsYouT <= 0 { Acknowledge() }
@@ -381,6 +413,25 @@ public final class Pet
         {
             NeedsYouScale += (1 - NeedsYouScale) * min(1, dt * 12)
             if abs(NeedsYouScale - 1) < 0.005 { NeedsYouScale = 1 }
+        }
+    }
+
+    // While a timer runs the countdown is his resting bubble: anything else he says
+    // (Claude activity, a quip, an alert) takes the bubble for a moment, then it comes back.
+    private func UpdateTimerBubble()
+    {
+        if TimerText.isEmpty
+        {
+            if !timerShown.isEmpty && Say == timerShown { Say = ""; SayT = 0 }
+            timerShown = ""
+            return
+        }
+        if NeedsYou { return }
+        if SayT <= 0 || Say == timerShown
+        {
+            Say = TimerText
+            SayT = 1.0               // held, never fading, for as long as the timer runs
+            timerShown = TimerText
         }
     }
 
@@ -409,6 +460,7 @@ public final class Pet
         let wantDance = (cfg.Dance && Music.MusicActive) || forcedDanceT > 0
 
         UpdateClaude(dt)
+        UpdateTimerBubble()
 
         let idle = Native.IdleSeconds()
         if State != .drag && State != .toss
@@ -534,14 +586,7 @@ public final class Pet
         let (tx, ty) = PerchPoint(r)
         Spring(tx, ty, dt, 44, 11)
         Grounded = true
-
-        perchTimer -= dt
-        if perchTimer <= 0
-        {
-            // The pinned window is home: he re-ups the timer instead of wandering off.
-            if perchWindow == PinnedWindow { perchTimer = 20 }
-            else { LeavePerch(false) }
-        }
+        // No timer: he stays until he's dragged off, called over, or the window goes away.
     }
 
     // Sit on the window's top edge; if that would land under the menu bar, sit on the
@@ -563,7 +608,6 @@ public final class Pet
     {
         perchWindow = id
         perchFrac = 0.1 + Double.random(in: 0 ..< 0.55)
-        perchTimer = 16 + Double.random(in: 0 ..< 28)
         State = .approach
     }
 
@@ -619,10 +663,10 @@ public final class Pet
         {
             State = .perch
             walkT = 2
-            if perchTimer < 8 { perchTimer = 8 }
         }
         else
         {
+            perchWindow = 0
             State = .hover
             NewWanderTarget()
         }
@@ -742,8 +786,9 @@ public final class Pet
     private func WakeUp()
     {
         if State != .sleep { return }
-        State = .hover
-        NewWanderTarget()
+        // Dozed off on a window: wake up still on it.
+        if Watcher.TryLive(perchWindow) != nil { State = .approach }
+        else { perchWindow = 0; State = .hover; NewWanderTarget() }
         SetMood(.surprised, 0.9)
         Emit(0, 5)
         perchIdleT = 4
@@ -799,15 +844,16 @@ public final class Pet
         let len = max(1, (dx * dx + dy * dy).squareRoot())
         VX += dx / len * 620
         VY += dy / len * 620 - 180
-        if State == .perch { LeavePerch(true) }
-        else if State == .dance { danceCool = 3; danceOnPerch = false; LeaveDance() }
+        // A perched pet flinches but holds on; only a drag gets him off.
+        if State == .dance { danceCool = 3; danceOnPerch = false; LeaveDance() }
     }
 
     private func OnForegroundChanged(_ w: DeskWindow)
     {
-        if NeedsYou && w.AppName.lowercased().contains("ghostty") { Acknowledge() }   // you went to answer
+        if NeedsYou && w.AppName.lowercased().contains("ghostty") { AcknowledgeClaude() }   // you went to answer
         if !cfg.Perch { return }
         if PinnedWindow != 0 { return }      // the user picked his window: alt-tab doesn't move him
+        if perchWindow != 0 { return }       // already perched: he stays until released
         if State == .drag || State == .toss || State == .dance { return }
         if noticeCool > 0 { return }
         noticeCool = 6

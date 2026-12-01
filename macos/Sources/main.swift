@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate
 {
     private var overlay: Overlay?
     private var tray: Tray?
+    private var alarm: AlarmClock?
 
     func applicationDidFinishLaunching(_ note: Notification)
     {
@@ -31,11 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate
         watcher.Poll()
 
         let overlay = Overlay(cfg, watcher)
-        let tray = Tray(cfg, overlay)
+        let alarm = AlarmClock(cfg, overlay)
+        let tray = Tray(cfg, overlay, alarm)
         overlay.MenuRequested = { [weak tray] in tray?.ShowMenu() }
 
         self.overlay = overlay
         self.tray = tray
+        self.alarm = alarm
 
         if !cfg.Paused
         {

@@ -18,6 +18,9 @@ namespace Clawd
         public bool ClaudeAlert;
         public bool ClaudeActivity;
         public double Scale;
+        public double TimerEnd;          // when the running timer rings, Unix seconds; 0 = none
+        public string TimerLabel = "";
+        public bool TimerSilent;         // a timer going off throbs and shouts, but doesn't chime
 
         public Settings()
         {
@@ -67,6 +70,13 @@ namespace Clawd
                         case "glitch": s.Glitch = (v == "1"); break;
                         case "claudealert": s.ClaudeAlert = (v == "1"); break;
                         case "claudeactivity": s.ClaudeActivity = (v == "1"); break;
+                        case "timerend":
+                            double te;
+                            if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out te))
+                                s.TimerEnd = te;
+                            break;
+                        case "timerlabel": s.TimerLabel = v; break;
+                        case "timersilent": s.TimerSilent = (v == "1"); break;
                         case "scale":
                             double d;
                             if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)
@@ -96,6 +106,9 @@ namespace Clawd
                 l.Add("claudealert=" + (ClaudeAlert ? "1" : "0"));
                 l.Add("claudeactivity=" + (ClaudeActivity ? "1" : "0"));
                 l.Add("scale=" + Scale.ToString("0.##", CultureInfo.InvariantCulture));
+                l.Add("timerend=" + TimerEnd.ToString("0", CultureInfo.InvariantCulture));
+                l.Add("timerlabel=" + TimerLabel);
+                l.Add("timersilent=" + (TimerSilent ? "1" : "0"));
                 File.WriteAllLines(FilePath, l.ToArray());
             }
             catch { }
