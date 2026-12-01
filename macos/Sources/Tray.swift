@@ -29,6 +29,8 @@ public final class Tray: NSObject, NSMenuDelegate
     private var miSmall: NSMenuItem!
     private var miMedium: NSMenuItem!
     private var miLarge: NSMenuItem!
+    private var miXLarge: NSMenuItem!
+    private var miHuge: NSMenuItem!
     private var miTimerStatus: NSMenuItem!
     private var miTimerStop: NSMenuItem!
     private var miTimerSilent: NSMenuItem!
@@ -126,7 +128,9 @@ public final class Tray: NSObject, NSMenuDelegate
         miSmall = Add("Small", #selector(OnSmall))
         miMedium = Add("Medium", #selector(OnMedium))
         miLarge = Add("Large", #selector(OnLarge))
-        for mi in [miSmall, miMedium, miLarge] { sizes.addItem(mi!) }
+        miXLarge = Add("Extra large", #selector(OnXLarge))
+        miHuge = Add("Huge", #selector(OnHuge))
+        for mi in [miSmall, miMedium, miLarge, miXLarge, miHuge] { sizes.addItem(mi!) }
         size.submenu = sizes
         menu.addItem(size)
 
@@ -297,6 +301,8 @@ public final class Tray: NSObject, NSMenuDelegate
     @objc private func OnSmall() { SetScale(0.72) }
     @objc private func OnMedium() { SetScale(1.0) }
     @objc private func OnLarge() { SetScale(1.45) }
+    @objc private func OnXLarge() { SetScale(2.2) }     // big enough to spot across the room
+    @objc private func OnHuge() { SetScale(3.0) }
 
     private func SetScale(_ s: Double)
     {
@@ -404,7 +410,9 @@ public final class Tray: NSObject, NSMenuDelegate
         miStartup.state = IsStartupEnabled() ? .on : .off
         miSmall.state = cfg.Scale < 0.85 ? .on : .off
         miMedium.state = (cfg.Scale >= 0.85 && cfg.Scale < 1.2) ? .on : .off
-        miLarge.state = cfg.Scale >= 1.2 ? .on : .off
+        miLarge.state = (cfg.Scale >= 1.2 && cfg.Scale < 1.8) ? .on : .off
+        miXLarge.state = (cfg.Scale >= 1.8 && cfg.Scale < 2.6) ? .on : .off
+        miHuge.state = cfg.Scale >= 2.6 ? .on : .off
         RefreshTimer()
     }
 

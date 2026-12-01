@@ -90,7 +90,8 @@ The menu (right-click him, or the tray / menu-bar icon):
   is doing and alerts you when it needs you (see [Claude Code](#claude-code))
 - **Chatty** — the occasional short remark
 - **Click through pet** — he stops intercepting clicks entirely; purely decorative
-- **Size** — Small / Medium / Large
+- **Size** — Small / Medium / Large / Extra large / Huge. The two biggest are for spotting
+  him from across the room, or out of the corner of your eye on a big screen
 - **Pause** — hide him without quitting
 - **Start with Windows** / **Open at login**, **Quit**
 

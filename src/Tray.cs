@@ -26,7 +26,7 @@ namespace Clawd
         ToolStripMenuItem miFollow, miPerch, miPerchOn, miChatty, miThrough, miPause, miStartup;
         ToolStripMenuItem miDance, miGlitch, miClaude, miActivity;
         ToolStripMenuItem miClaudeStatus, miConnect, miDisconnect;
-        ToolStripMenuItem miSmall, miMedium, miLarge;
+        ToolStripMenuItem miSmall, miMedium, miLarge, miXLarge, miHuge;
         ToolStripMenuItem miTimerStatus, miTimerStop, miTimerSilent;
         string shownTip = "";
 
@@ -169,6 +169,8 @@ namespace Clawd
             miSmall = SizeItem(size, "Small", 0.72);
             miMedium = SizeItem(size, "Medium", 1.0);
             miLarge = SizeItem(size, "Large", 1.45);
+            miXLarge = SizeItem(size, "Extra large", 2.2);   // big enough to spot across the room
+            miHuge = SizeItem(size, "Huge", 3.0);
             menu.Items.Add(size);
 
             menu.Items.Add(new ToolStripSeparator());
@@ -395,7 +397,9 @@ namespace Clawd
             miStartup.Checked = IsStartupEnabled();
             miSmall.Checked = cfg.Scale < 0.85;
             miMedium.Checked = cfg.Scale >= 0.85 && cfg.Scale < 1.2;
-            miLarge.Checked = cfg.Scale >= 1.2;
+            miLarge.Checked = cfg.Scale >= 1.2 && cfg.Scale < 1.8;
+            miXLarge.Checked = cfg.Scale >= 1.8 && cfg.Scale < 2.6;
+            miHuge.Checked = cfg.Scale >= 2.6;
             RefreshTimer();
         }
 
